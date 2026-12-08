@@ -1,0 +1,8 @@
+{
+  "name": "MMA Intramurals Face Rec Attendance System",
+  "description": "MMA-Intramurals-System A.Y. 2026-2027 for Mary Mediatrix of All Graces Academy, Inc. — Facial Recognition attendance, sanctions, schedules, tabulation, and team portals.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

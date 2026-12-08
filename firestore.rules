@@ -1,0 +1,828 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function isValidCompositeId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 280 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn()
+        && ('email_verified' in request.auth.token)
+        && request.auth.token.email_verified == true;
+    }
+
+    function isGmailAccount() {
+      return isVerified()
+        && ('email' in request.auth.token)
+        && request.auth.token.email is string
+        && request.auth.token.email.lower().matches('^[^@\\s]+@gmail\\.com$');
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified()
+        && ('email' in request.auth.token)
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'kdaveepong@gmail.com';
+    }
+
+    function hasUserDoc() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (isVerified() && hasUserDoc() && userDoc().role == 'admin');
+    }
+
+    function isValidTeam(team) {
+      return team is string && team in ['San Juan', 'San Marcos', 'San Mateo', 'San Lukas'];
+    }
+
+    function isLegacyTeamMatch(storedTeam, canonicalTeam) {
+      return storedTeam == canonicalTeam
+        || (canonicalTeam == 'San Juan' && storedTeam == 'John')
+        || (canonicalTeam == 'San Marcos' && storedTeam in ['Marc', 'Mark'])
+        || (canonicalTeam == 'San Mateo' && storedTeam == 'Matthew')
+        || (canonicalTeam == 'San Lukas' && storedTeam == 'Luke');
+    }
+
+    function isValidOptionalTeam(t) {
+      return t is string && t in ['', 'San Juan', 'San Marcos', 'San Mateo', 'San Lukas'];
+    }
+
+    function isValidDate(d) {
+      return d is string && d in ['2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17', '2026-12-18'];
+    }
+
+    function isValidSlot(s) {
+      return s is string && s in ['morning_in', 'afternoon_out'];
+    }
+
+    function isScanner() {
+      return isVerified() && hasUserDoc() && userDoc().role == 'scanner' && isValidTeam(userDoc().team);
+    }
+
+    function isAdviser() {
+      return isVerified() && hasUserDoc() && userDoc().role == 'adviser' && isValidTeam(userDoc().team);
+    }
+
+    function isStudent() {
+      return isVerified() && hasUserDoc() && userDoc().role == 'student';
+    }
+
+    function activeEventDate() {
+      return exists(/databases/$(database)/documents/settings/event)
+        ? get(/databases/$(database)/documents/settings/event).data.activeDate
+        : '2026-12-14';
+    }
+
+    function isScanningWindowActive(date, slot) {
+      return exists(/databases/$(database)/documents/settings/event)
+        && get(/databases/$(database)/documents/settings/event).data.scanningOpen == true
+        && get(/databases/$(database)/documents/settings/event).data.activeDate == date
+        && get(/databases/$(database)/documents/settings/event).data.scanningSlot == slot
+        && get(/databases/$(database)/documents/settings/event).data.scanningExpiresAt is timestamp
+        && request.time < get(/databases/$(database)/documents/settings/event).data.scanningExpiresAt;
+    }
+
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'team', 'rfid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'team', 'rfid', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.role is string && data.role in ['admin', 'scanner', 'adviser', 'student']
+        && data.team is string && data.team in ['', 'San Juan', 'San Marcos', 'San Mateo', 'San Lukas']
+        && data.rfid is string && data.rfid.size() <= 64 && data.rfid.matches('^[a-zA-Z0-9_-]*$')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStudent(data) {
+      return data.keys().hasAll(['rfid', 'name', 'gradeSection', 'team', 'studentUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['rfid', 'name', 'gradeSection', 'team', 'studentUid', 'studentEmail', 'claimedFromId', 'faceDescriptor', 'faceEnrolled', 'facePhoto', 'createdAt', 'updatedAt'])
+        && data.rfid is string && data.rfid.size() <= 64 && data.rfid.matches('^[a-zA-Z0-9_-]*$')
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.gradeSection is string && data.gradeSection.size() <= 60
+        && isValidOptionalTeam(data.team)
+        && data.studentUid is string && data.studentUid.size() <= 128 && data.studentUid.matches('^[a-zA-Z0-9_-]*$')
+        && (!('studentEmail' in data) || (data.studentEmail is string && data.studentEmail.size() <= 254))
+        && (!('claimedFromId' in data) || isValidId(data.claimedFromId))
+        && (!('faceDescriptor' in data) || (
+          data.faceDescriptor is list
+          && (data.faceDescriptor.size() == 0 || data.faceDescriptor.size() == 128)
+          && (data.faceDescriptor.size() == 0 || data.faceDescriptor[0] is number)
+        ))
+        && (!('faceEnrolled' in data) || data.faceEnrolled is bool)
+        && (!('facePhoto' in data) || (
+          data.facePhoto is string
+          && data.facePhoto.size() <= 35000
+          && (data.facePhoto == '' || data.facePhoto.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$'))
+        ))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAttendanceLog(data) {
+      return data.keys().hasAll(['rfid', 'studentName', 'gradeSection', 'team', 'studentUid', 'date', 'slot', 'scannedByUid', 'scannedByName', 'scannedAt'])
+        && data.keys().hasOnly(['rfid', 'studentName', 'gradeSection', 'team', 'studentUid', 'date', 'slot', 'scannedByUid', 'scannedByName', 'scannedAt'])
+        && data.rfid is string && data.rfid.size() >= 2 && data.rfid.size() <= 64 && data.rfid.matches('^[a-zA-Z0-9_-]+$')
+        && data.studentName is string && data.studentName.size() >= 2 && data.studentName.size() <= 120
+        && data.gradeSection is string && data.gradeSection.size() >= 1 && data.gradeSection.size() <= 60
+        && isValidTeam(data.team)
+        && data.studentUid is string && data.studentUid.size() <= 128 && data.studentUid.matches('^[a-zA-Z0-9_-]*$')
+        && isValidDate(data.date)
+        && isValidSlot(data.slot)
+        && isValidId(data.scannedByUid)
+        && data.scannedByName is string && data.scannedByName.size() >= 1 && data.scannedByName.size() <= 120
+        && data.scannedAt is timestamp;
+    }
+
+    function isValidHexColor(c) {
+      return c is string && c.size() == 7 && c.matches('^#[0-9A-Fa-f]{6}$');
+    }
+
+    function isValidTeamColors(m) {
+      return m is map
+        && m.keys().hasAll(['San Juan', 'San Marcos', 'San Mateo', 'San Lukas'])
+        && m.keys().hasOnly(['San Juan', 'San Marcos', 'San Mateo', 'San Lukas'])
+        && isValidHexColor(m['San Juan'])
+        && isValidHexColor(m['San Marcos'])
+        && isValidHexColor(m['San Mateo'])
+        && isValidHexColor(m['San Lukas']);
+    }
+
+    function isValidEventSettings(data) {
+      return data.keys().hasAll(['activeDate', 'sanctionPerMiss', 'scanningOpen', 'scanningSlot', 'scanningExpiresAt', 'completedSlots', 'teamColors', 'updatedAt'])
+        && data.keys().hasOnly(['activeDate', 'sanctionPerMiss', 'scanningOpen', 'scanningSlot', 'scanningExpiresAt', 'completedSlots', 'teamColors', 'updatedAt'])
+        && isValidDate(data.activeDate)
+        && data.sanctionPerMiss is number && data.sanctionPerMiss >= 0 && data.sanctionPerMiss <= 1000
+        && data.scanningOpen is bool
+        && data.scanningSlot is string && data.scanningSlot in ['', 'morning_in', 'afternoon_out']
+        && (
+          (data.scanningOpen == true
+            && isValidSlot(data.scanningSlot)
+            && data.scanningExpiresAt is timestamp
+            && data.scanningExpiresAt > request.time
+            && data.scanningExpiresAt <= request.time + duration.value(65, 'm')) ||
+          (data.scanningOpen == false
+            && data.scanningSlot == ''
+            && data.scanningExpiresAt == null)
+        )
+        && data.completedSlots is list
+        && data.completedSlots.size() <= 20
+        && (data.completedSlots.size() == 0 || data.completedSlots[0] is string)
+        && isValidTeamColors(data.teamColors)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEventCategory(c) {
+      return c is string && c in [
+        'Athletics',
+        'Ball Games',
+        'Indoor Games',
+        'Board Games',
+        'Larong Pinoy',
+        'Socio Cultural Activity',
+        'ICT Activity',
+        'Mr. & Miss Intramurals'
+      ];
+    }
+
+    function isValidEventResult(data) {
+      return data.keys().hasAll(['title', 'category', 'firstPlace', 'secondPlace', 'thirdPlace', 'fourthPlace', 'published', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'category', 'firstPlace', 'secondPlace', 'thirdPlace', 'fourthPlace', 'participantCount', 'firstPoints', 'secondPoints', 'thirdPoints', 'fourthPoints', 'disqualifiedTeams', 'published', 'createdAt', 'updatedAt'])
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
+        && isValidEventCategory(data.category)
+        && isValidOptionalTeam(data.firstPlace)
+        && isValidOptionalTeam(data.secondPlace)
+        && isValidOptionalTeam(data.thirdPlace)
+        && isValidOptionalTeam(data.fourthPlace)
+        && (!('participantCount' in data) || (data.participantCount is number && data.participantCount >= 0 && data.participantCount <= 20))
+        && (!('firstPoints' in data) || (data.firstPoints is number && data.firstPoints >= 0 && data.firstPoints <= 10000))
+        && (!('secondPoints' in data) || (data.secondPoints is number && data.secondPoints >= 0 && data.secondPoints <= 10000))
+        && (!('thirdPoints' in data) || (data.thirdPoints is number && data.thirdPoints >= 0 && data.thirdPoints <= 10000))
+        && (!('fourthPoints' in data) || (data.fourthPoints is number && data.fourthPoints >= 0 && data.fourthPoints <= 10000))
+        && (!('disqualifiedTeams' in data) || (
+          data.disqualifiedTeams is list
+          && data.disqualifiedTeams.size() <= 4
+          && data.disqualifiedTeams.hasOnly(['San Juan', 'San Marcos', 'San Mateo', 'San Lukas'])
+          && (data.disqualifiedTeams.size() == 0 || data.disqualifiedTeams[0] is string)
+        ))
+        && data.published is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEventSchedule(data) {
+      return data.keys().hasAll(['eventName', 'category', 'date', 'timeSchedule', 'venue', 'published', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['eventName', 'category', 'date', 'timeSchedule', 'venue', 'published', 'createdAt', 'updatedAt'])
+        && data.eventName is string && data.eventName.size() >= 2 && data.eventName.size() <= 120
+        && isValidEventCategory(data.category)
+        && isValidDate(data.date)
+        && data.timeSchedule is string && data.timeSchedule.size() >= 2 && data.timeSchedule.size() <= 80
+        && data.venue is string && data.venue.size() >= 2 && data.venue.size() <= 120
+        && data.published is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTeamContribution(data) {
+      return data.keys().hasAll(['team', 'purpose', 'amount', 'createdByUid', 'createdByName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['team', 'purpose', 'amount', 'createdByUid', 'createdByName', 'createdAt', 'updatedAt'])
+        && isValidTeam(data.team)
+        && data.purpose is string && data.purpose.size() >= 2 && data.purpose.size() <= 120
+        && data.amount is number && data.amount >= 0 && data.amount <= 100000
+        && isValidId(data.createdByUid)
+        && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTeamContributionPayment(data) {
+      return data.keys().hasAll(['contributionId', 'team', 'rfid', 'studentName', 'markedByUid', 'markedByName', 'paidAt'])
+        && data.keys().hasOnly(['contributionId', 'team', 'rfid', 'studentName', 'markedByUid', 'markedByName', 'paidAt'])
+        && isValidId(data.contributionId)
+        && isValidTeam(data.team)
+        && data.rfid is string && data.rfid.size() >= 2 && data.rfid.size() <= 128 && data.rfid.matches('^[a-zA-Z0-9_-]+$')
+        && data.studentName is string && data.studentName.size() >= 2 && data.studentName.size() <= 120
+        && isValidId(data.markedByUid)
+        && data.markedByName is string && data.markedByName.size() >= 1 && data.markedByName.size() <= 120
+        && data.paidAt is timestamp;
+    }
+
+    function isValidEventRoster(data) {
+      return data.keys().hasAll(['eventId', 'eventName', 'category', 'team', 'rfid', 'studentName', 'gradeSection', 'assignedByUid', 'assignedByName', 'assignedAt'])
+        && data.keys().hasOnly(['eventId', 'eventName', 'category', 'team', 'rfid', 'studentName', 'gradeSection', 'assignedByUid', 'assignedByName', 'assignedAt'])
+        && isValidId(data.eventId)
+        && data.eventName is string && data.eventName.size() >= 2 && data.eventName.size() <= 120
+        && isValidEventCategory(data.category)
+        && isValidTeam(data.team)
+        && data.rfid is string && data.rfid.size() >= 2 && data.rfid.size() <= 128 && data.rfid.matches('^[a-zA-Z0-9_-]+$')
+        && data.studentName is string && data.studentName.size() >= 2 && data.studentName.size() <= 120
+        && data.gradeSection is string && data.gradeSection.size() >= 1 && data.gradeSection.size() <= 60
+        && isValidId(data.assignedByUid)
+        && data.assignedByName is string && data.assignedByName.size() >= 1 && data.assignedByName.size() <= 120
+        && data.assignedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isVerified() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isVerified() && isAdmin();
+
+      allow create: if isVerified()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidUser(incoming())
+        && incoming().uid == request.auth.uid
+        && ('email' in request.auth.token)
+        && incoming().email.lower() == request.auth.token.email.lower()
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isBootstrappedAdmin() && incoming().role == 'admin') ||
+          (!isBootstrappedAdmin() && incoming().role == 'student' && incoming().team == '' && incoming().rfid == '')
+        );
+
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isValidUser(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            request.auth.uid == userId
+            && incoming().role == existing().role
+            && incoming().email == existing().email
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'rfid', 'team', 'updatedAt'])
+            && (
+              incoming().rfid == existing().rfid ||
+              (
+                existing().rfid == ''
+                && incoming().rfid != ''
+                && existsAfter(/databases/$(database)/documents/students/$(incoming().rfid))
+                && getAfter(/databases/$(database)/documents/students/$(incoming().rfid)).data.team == incoming().team
+                && getAfter(/databases/$(database)/documents/students/$(incoming().rfid)).data.studentUid == request.auth.uid
+              )
+            )
+          )
+        );
+
+      allow delete: if isVerified() && isValidId(userId) && isAdmin();
+    }
+
+    match /students/{studentId} {
+      allow get: if isVerified() && isValidId(studentId) && (
+        isAdmin() ||
+        (isScanner() && (resource == null || (existing().team != '' && existing().team == userDoc().team))) ||
+        (isAdviser() && (resource == null || (existing().team != '' && existing().team == userDoc().team))) ||
+        (isStudent() && (resource == null || existing().studentUid == request.auth.uid || (userDoc().rfid != '' && existing().rfid == userDoc().rfid) || existing().studentUid == ''))
+      );
+
+      allow list: if isVerified() && (
+        isAdmin() ||
+        (isScanner() && resource.data.team == userDoc().team) ||
+        (isAdviser() && resource.data.team == userDoc().team) ||
+        (isStudent() && (
+          resource.data.studentUid == request.auth.uid ||
+          (userDoc().rfid != '' && resource.data.rfid == userDoc().rfid) ||
+          (resource.data.studentUid == '' && userDoc().rfid == '')
+        ))
+      );
+
+      allow create: if isVerified()
+        && isValidId(studentId)
+        && isValidStudent(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isAdmin()
+            && (
+              (incoming().rfid.size() >= 2 && incoming().rfid == studentId) ||
+              (incoming().rfid == '' && incoming().studentUid == '' && studentId.matches('^PENDING_[a-zA-Z0-9_-]+$'))
+            )
+          ) ||
+          (
+            isStudent()
+            && userDoc().rfid == ''
+            && ('email' in request.auth.token)
+            && incoming().rfid.size() >= 2
+            && incoming().rfid == studentId
+            && isValidTeam(incoming().team)
+            && incoming().studentUid == request.auth.uid
+            && incoming().studentEmail == request.auth.token.email.lower()
+            && incoming().faceEnrolled == true
+            && incoming().faceDescriptor is list
+            && incoming().faceDescriptor.size() == 128
+            && ('claimedFromId' in incoming())
+            && isValidId(incoming().claimedFromId)
+            && exists(/databases/$(database)/documents/students/$(incoming().claimedFromId))
+            && get(/databases/$(database)/documents/students/$(incoming().claimedFromId)).data.rfid == ''
+            && get(/databases/$(database)/documents/students/$(incoming().claimedFromId)).data.studentUid == ''
+            && get(/databases/$(database)/documents/students/$(incoming().claimedFromId)).data.name == incoming().name
+            && (
+              get(/databases/$(database)/documents/students/$(incoming().claimedFromId)).data.gradeSection == '' ||
+              get(/databases/$(database)/documents/students/$(incoming().claimedFromId)).data.gradeSection == incoming().gradeSection
+            )
+            && (
+              get(/databases/$(database)/documents/students/$(incoming().claimedFromId)).data.team == '' ||
+              get(/databases/$(database)/documents/students/$(incoming().claimedFromId)).data.team == incoming().team
+            )
+            && !existsAfter(/databases/$(database)/documents/students/$(incoming().claimedFromId))
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.rfid == studentId
+          )
+        );
+
+      allow update: if isVerified()
+        && isValidId(studentId)
+        && isValidStudent(incoming())
+        && incoming().rfid == existing().rfid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isStudent()
+            && ('email' in request.auth.token)
+            && existing().rfid == studentId
+            && existing().rfid != ''
+            && existing().studentUid == ''
+            && userDoc().rfid == ''
+            && incoming().studentUid == request.auth.uid
+            && incoming().studentEmail == request.auth.token.email.lower()
+            && incoming().name == existing().name
+            && (existing().gradeSection == '' || incoming().gradeSection == existing().gradeSection)
+            && (existing().team == '' ? isValidTeam(incoming().team) : incoming().team == existing().team)
+            && incoming().faceEnrolled == true
+            && incoming().faceDescriptor is list
+            && incoming().faceDescriptor.size() == 128
+            && incoming().diff(existing()).affectedKeys().hasOnly(['studentUid', 'studentEmail', 'gradeSection', 'team', 'faceDescriptor', 'faceEnrolled', 'facePhoto', 'updatedAt'])
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.rfid == studentId
+          )
+        );
+
+      allow delete: if isVerified() && isValidId(studentId) && (
+        isAdmin() ||
+        (
+          isStudent()
+          && existing().rfid == ''
+          && existing().studentUid == ''
+          && userDoc().rfid == ''
+          && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.rfid != ''
+          && existsAfter(/databases/$(database)/documents/students/$(getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.rfid))
+        )
+      );
+    }
+
+    match /attendance_logs/{logId} {
+      allow get: if isVerified() && isValidId(logId) && (
+        isAdmin() ||
+        (isScanner() && (resource == null || existing().team == userDoc().team)) ||
+        (isStudent() && resource != null && (existing().studentUid == request.auth.uid || existing().rfid == userDoc().rfid))
+      );
+
+      allow list: if isVerified() && (
+        isAdmin() ||
+        (isScanner() && resource.data.team == userDoc().team) ||
+        (isStudent() && (resource.data.studentUid == request.auth.uid || resource.data.rfid == userDoc().rfid))
+      );
+
+      allow create: if isVerified()
+        && isValidId(logId)
+        && isValidAttendanceLog(incoming())
+        && logId == (incoming().rfid + '_' + incoming().date + '_' + incoming().slot)
+        && exists(/databases/$(database)/documents/students/$(incoming().rfid))
+        && get(/databases/$(database)/documents/students/$(incoming().rfid)).data.team == incoming().team
+        && (
+          isAdmin() ||
+          (
+            isScanner()
+            && incoming().scannedByUid == request.auth.uid
+            && incoming().scannedAt == request.time
+            && isScanningWindowActive(incoming().date, incoming().slot)
+            && incoming().team == userDoc().team
+            && incoming().date == activeEventDate()
+          )
+        );
+
+      allow update: if isVerified()
+        && isValidId(logId)
+        && isValidAttendanceLog(incoming())
+        && incoming().rfid == existing().rfid
+        && incoming().date == existing().date
+        && incoming().slot == existing().slot
+        && incoming().scannedAt == existing().scannedAt
+        && isAdmin();
+
+      allow delete: if isVerified() && isValidId(logId) && isAdmin();
+    }
+
+    match /settings/{settingId} {
+      allow get: if isVerified() && isValidId(settingId) && settingId == 'event';
+      allow list: if false;
+
+      allow create: if isVerified()
+        && isValidId(settingId)
+        && settingId == 'event'
+        && isValidEventSettings(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isVerified()
+        && isValidId(settingId)
+        && settingId == 'event'
+        && isValidEventSettings(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow delete: if false;
+    }
+
+    match /event_results/{resultId} {
+      allow get: if isVerified() && isValidId(resultId) && (
+        isAdmin() ||
+        isAdviser() ||
+        (resource != null && resource.data.published == true)
+      );
+
+      allow list: if isVerified() && (
+        isAdmin() ||
+        isAdviser() ||
+        resource.data.published == true
+      );
+
+      allow create: if isVerified()
+        && isValidId(resultId)
+        && isValidEventResult(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isVerified()
+        && isValidId(resultId)
+        && isValidEventResult(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow delete: if isVerified() && isValidId(resultId) && isAdmin();
+    }
+
+    match /event_schedules/{scheduleId} {
+      allow get: if isVerified() && isValidId(scheduleId) && (
+        isAdmin() ||
+        isAdviser() ||
+        (resource != null && resource.data.published == true)
+      );
+
+      allow list: if isVerified() && (
+        isAdmin() ||
+        isAdviser() ||
+        resource.data.published == true
+      );
+
+      allow create: if isVerified()
+        && isValidId(scheduleId)
+        && isValidEventSchedule(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isVerified()
+        && isValidId(scheduleId)
+        && isValidEventSchedule(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow delete: if isVerified() && isValidId(scheduleId) && isAdmin();
+    }
+
+    match /team_contributions/{contributionId} {
+      allow get: if isVerified() && isValidId(contributionId) && (
+        isAdmin() ||
+        (isAdviser() && (resource == null || isLegacyTeamMatch(existing().team, userDoc().team))) ||
+        (isStudent() && resource != null && isLegacyTeamMatch(existing().team, userDoc().team))
+      );
+
+      allow list: if isVerified() && (
+        isAdmin() ||
+        (isAdviser() && isLegacyTeamMatch(resource.data.team, userDoc().team)) ||
+        (isStudent() && isLegacyTeamMatch(resource.data.team, userDoc().team))
+      );
+
+      allow create: if isVerified()
+        && isValidId(contributionId)
+        && isValidTeamContribution(incoming())
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isAdviser() && incoming().team == userDoc().team)
+        );
+
+      allow update: if isVerified()
+        && isValidId(contributionId)
+        && isValidTeamContribution(incoming())
+        && isLegacyTeamMatch(existing().team, incoming().team)
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['team', 'purpose', 'amount', 'updatedAt'])
+        && (
+          isAdmin() ||
+          (isAdviser() && isLegacyTeamMatch(existing().team, userDoc().team))
+        );
+
+      allow delete: if isVerified() && isValidId(contributionId) && (
+        isAdmin() ||
+        (isAdviser() && isLegacyTeamMatch(existing().team, userDoc().team))
+      );
+    }
+
+    match /team_contribution_payments/{paymentId} {
+      allow get: if isVerified() && isValidCompositeId(paymentId) && (
+        isAdmin() ||
+        (isAdviser() && (resource == null || isLegacyTeamMatch(existing().team, userDoc().team))) ||
+        (isStudent() && (
+          resource == null ||
+          existing().rfid == userDoc().rfid ||
+          (
+            userDoc().rfid != '' &&
+            exists(/databases/$(database)/documents/students/$(userDoc().rfid)) &&
+            ('claimedFromId' in get(/databases/$(database)/documents/students/$(userDoc().rfid)).data) &&
+            existing().rfid == get(/databases/$(database)/documents/students/$(userDoc().rfid)).data.claimedFromId
+          )
+        ))
+      );
+
+      allow list: if isVerified() && (
+        isAdmin() ||
+        (isAdviser() && isLegacyTeamMatch(resource.data.team, userDoc().team)) ||
+        (isStudent() && (
+          resource.data.rfid == userDoc().rfid ||
+          (
+            userDoc().rfid != '' &&
+            exists(/databases/$(database)/documents/students/$(userDoc().rfid)) &&
+            ('claimedFromId' in get(/databases/$(database)/documents/students/$(userDoc().rfid)).data) &&
+            resource.data.rfid == get(/databases/$(database)/documents/students/$(userDoc().rfid)).data.claimedFromId
+          )
+        ))
+      );
+
+      allow create: if isVerified()
+        && isValidCompositeId(paymentId)
+        && isValidTeamContributionPayment(incoming())
+        && paymentId == (incoming().contributionId + '_' + incoming().rfid)
+        && exists(/databases/$(database)/documents/team_contributions/$(incoming().contributionId))
+        && isLegacyTeamMatch(get(/databases/$(database)/documents/team_contributions/$(incoming().contributionId)).data.team, incoming().team)
+        && exists(/databases/$(database)/documents/students/$(incoming().rfid))
+        && get(/databases/$(database)/documents/students/$(incoming().rfid)).data.team == incoming().team
+        && (
+          isAdmin() ||
+          (
+            isAdviser()
+            && incoming().markedByUid == request.auth.uid
+            && incoming().paidAt == request.time
+            && incoming().team == userDoc().team
+          )
+        );
+
+      allow update: if isVerified()
+        && isValidCompositeId(paymentId)
+        && isAdmin()
+        && isValidTeamContributionPayment(incoming())
+        && isLegacyTeamMatch(existing().team, incoming().team)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['team']);
+
+      allow delete: if isVerified() && isValidCompositeId(paymentId) && (
+        isAdmin() ||
+        (isAdviser() && isLegacyTeamMatch(existing().team, userDoc().team))
+      );
+    }
+
+    match /event_rosters/{rosterId} {
+      allow get: if isVerified() && isValidCompositeId(rosterId) && (
+        isAdmin() ||
+        (isAdviser() && (resource == null || isLegacyTeamMatch(existing().team, userDoc().team))) ||
+        (isStudent() && (
+          resource == null ||
+          existing().rfid == userDoc().rfid ||
+          (
+            userDoc().rfid != '' &&
+            exists(/databases/$(database)/documents/students/$(userDoc().rfid)) &&
+            ('claimedFromId' in get(/databases/$(database)/documents/students/$(userDoc().rfid)).data) &&
+            existing().rfid == get(/databases/$(database)/documents/students/$(userDoc().rfid)).data.claimedFromId
+          )
+        ))
+      );
+
+      allow list: if isVerified() && (
+        isAdmin() ||
+        (isAdviser() && isLegacyTeamMatch(resource.data.team, userDoc().team)) ||
+        (isStudent() && (
+          resource.data.rfid == userDoc().rfid ||
+          (
+            userDoc().rfid != '' &&
+            exists(/databases/$(database)/documents/students/$(userDoc().rfid)) &&
+            ('claimedFromId' in get(/databases/$(database)/documents/students/$(userDoc().rfid)).data) &&
+            resource.data.rfid == get(/databases/$(database)/documents/students/$(userDoc().rfid)).data.claimedFromId
+          )
+        ))
+      );
+
+      allow create: if isVerified()
+        && isValidCompositeId(rosterId)
+        && isValidEventRoster(incoming())
+        && rosterId == (incoming().eventId + '_' + incoming().team.replace(' ', '_') + '_' + incoming().rfid)
+        && exists(/databases/$(database)/documents/students/$(incoming().rfid))
+        && get(/databases/$(database)/documents/students/$(incoming().rfid)).data.team == incoming().team
+        && (
+          isAdmin() ||
+          (
+            isAdviser()
+            && incoming().assignedByUid == request.auth.uid
+            && incoming().assignedAt == request.time
+            && incoming().team == userDoc().team
+          )
+        );
+
+      allow update: if isVerified()
+        && isValidCompositeId(rosterId)
+        && isAdmin()
+        && isValidEventRoster(incoming())
+        && isLegacyTeamMatch(existing().team, incoming().team)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['team']);
+
+      allow delete: if isVerified() && isValidCompositeId(rosterId) && (
+        isAdmin() ||
+        (isAdviser() && isLegacyTeamMatch(existing().team, userDoc().team))
+      );
+    }
+
+    function isValidStudentDirectory(data) {
+      return data.keys().hasAll(['name', 'gradeSection', 'claimed', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'gradeSection', 'claimed', 'updatedAt'])
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.gradeSection is string && data.gradeSection.size() <= 60
+        && data.claimed is bool
+        && data.updatedAt is timestamp;
+    }
+
+    match /student_directory/{studentId} {
+      allow get: if isVerified() && isValidId(studentId) && (isAdmin() || isStudent());
+      allow list: if isVerified() && (
+        isAdmin() ||
+        isStudent()
+      );
+
+      allow create: if isVerified()
+        && isValidId(studentId)
+        && isValidStudentDirectory(incoming())
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isStudent()
+            && userDoc().rfid == ''
+            && incoming().claimed == true
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.rfid == studentId
+            && existsAfter(/databases/$(database)/documents/students/$(studentId))
+            && getAfter(/databases/$(database)/documents/students/$(studentId)).data.studentUid == request.auth.uid
+          )
+        );
+
+      allow update: if isVerified()
+        && isValidId(studentId)
+        && isValidStudentDirectory(incoming())
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isStudent()
+            && existing().claimed == false
+            && incoming().claimed == true
+            && incoming().name == existing().name
+            && (existing().gradeSection == '' || incoming().gradeSection == existing().gradeSection)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['claimed', 'gradeSection', 'updatedAt'])
+            && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.rfid == studentId
+            && getAfter(/databases/$(database)/documents/students/$(studentId)).data.studentUid == request.auth.uid
+          )
+        );
+
+      allow delete: if isVerified() && isValidId(studentId) && (
+        isAdmin() ||
+        (
+          isStudent()
+          && existing().claimed == false
+          && studentId.matches('^PENDING_[a-zA-Z0-9_-]+$')
+          && userDoc().rfid == ''
+          && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.rfid != ''
+          && existsAfter(/databases/$(database)/documents/students/$(getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.rfid))
+        )
+      );
+    }
+
+    function isValidEmailHash(h) {
+      return h is string && h.size() == 64 && h.matches('^[a-f0-9]{64}$');
+    }
+
+    function isValidEmailRegistry(data) {
+      return data.keys().hasAll(['registered', 'provider', 'updatedAt'])
+        && data.keys().hasOnly(['registered', 'provider', 'updatedAt'])
+        && data.registered == true
+        && data.provider is string && data.provider in ['password', 'google']
+        && data.updatedAt is timestamp;
+    }
+
+    match /email_registry/{emailHash} {
+      allow get: if isValidEmailHash(emailHash);
+      allow list: if false;
+
+      allow create, update: if isVerified()
+        && isValidEmailHash(emailHash)
+        && isValidEmailRegistry(incoming())
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            ('email' in request.auth.token)
+            && request.auth.token.email is string
+            && hashing.sha256(request.auth.token.email.lower().toUtf8()).toHexString().lower() == emailHash
+          )
+        );
+
+      allow delete: if isVerified() && isValidEmailHash(emailHash) && isAdmin();
+    }
+  }
+}

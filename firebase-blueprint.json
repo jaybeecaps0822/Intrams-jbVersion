@@ -1,0 +1,233 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user account profile storing role-based access control and optional RFID linkage.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin", "scanner", "adviser", "student"] },
+        "team": { "type": "string", "enum": ["", "San Juan", "San Marcos", "San Mateo", "San Lukas"] },
+        "rfid": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "team", "rfid", "createdAt", "updatedAt"]
+    },
+    "Student": {
+      "title": "Student",
+      "description": "Pre-registered or claimed student record keyed by auto-generated Intrams System ID (ISID, or provisional PENDING_* ID before section assignment) with optional 128-dimensional facial recognition descriptor.",
+      "type": "object",
+      "properties": {
+        "rfid": { "type": "string", "minLength": 0, "maxLength": 64, "pattern": "^[a-zA-Z0-9_-]*$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "gradeSection": { "type": "string", "minLength": 0, "maxLength": 60 },
+        "team": { "type": "string", "enum": ["", "San Juan", "San Marcos", "San Mateo", "San Lukas"] },
+        "studentUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]*$" },
+        "studentEmail": { "type": "string", "format": "email", "maxLength": 254 },
+        "claimedFromId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "faceDescriptor": { "type": "array", "description": "128-float facial recognition embedding vector (or empty array if not enrolled)." },
+        "faceEnrolled": { "type": "boolean" },
+        "facePhoto": { "type": "string", "minLength": 0, "maxLength": 35000, "description": "Optional compressed JPEG data URL thumbnail of the student's enrolled face for visual verification (e.g. twin disambiguation)." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["rfid", "name", "gradeSection", "team", "studentUid", "createdAt", "updatedAt"]
+    },
+    "AttendanceLog": {
+      "title": "AttendanceLog",
+      "description": "Individual RFID check-in or check-out event for a student on a specific Intramurals date (Dec 14-18) and slot.",
+      "type": "object",
+      "properties": {
+        "rfid": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "gradeSection": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "team": { "type": "string", "enum": ["San Juan", "San Marcos", "San Mateo", "San Lukas"] },
+        "studentUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "date": { "type": "string", "enum": ["2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17", "2026-12-18"] },
+        "slot": { "type": "string", "enum": ["morning_in", "afternoon_out"] },
+        "scannedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "scannedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "scannedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["rfid", "studentName", "gradeSection", "team", "studentUid", "date", "slot", "scannedByUid", "scannedByName", "scannedAt"]
+    },
+    "EventSettings": {
+      "title": "EventSettings",
+      "description": "Global Intramurals event configuration controlling active date, 1-hour scanning window, completed slots, team colors, and sanction rate.",
+      "type": "object",
+      "properties": {
+        "activeDate": { "type": "string", "enum": ["2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17", "2026-12-18"] },
+        "sanctionPerMiss": { "type": "number" },
+        "scanningOpen": { "type": "boolean" },
+        "scanningSlot": { "type": "string", "enum": ["", "morning_in", "afternoon_out"] },
+        "scanningExpiresAt": { "type": "string", "format": "date-time" },
+        "completedSlots": { "type": "array" },
+        "teamColors": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["activeDate", "sanctionPerMiss", "scanningOpen", "scanningSlot", "scanningExpiresAt", "completedSlots", "teamColors", "updatedAt"]
+    },
+    "EventResult": {
+      "title": "EventResult",
+      "description": "Announced 1st, 2nd, 3rd, and 4th place rankings and optional point allocations per Intramurals event category.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Athletics",
+            "Ball Games",
+            "Indoor Games",
+            "Board Games",
+            "Larong Pinoy",
+            "Socio Cultural Activity",
+            "ICT Activity",
+            "Mr. & Miss Intramurals"
+          ]
+        },
+        "firstPlace": { "type": "string", "enum": ["", "San Juan", "San Marcos", "San Mateo", "San Lukas"] },
+        "secondPlace": { "type": "string", "enum": ["", "San Juan", "San Marcos", "San Mateo", "San Lukas"] },
+        "thirdPlace": { "type": "string", "enum": ["", "San Juan", "San Marcos", "San Mateo", "San Lukas"] },
+        "fourthPlace": { "type": "string", "enum": ["", "San Juan", "San Marcos", "San Mateo", "San Lukas"] },
+        "participantCount": { "type": "number", "description": "Number of participants/players for the event (0 = custom, 1 to 20 = auto-allocated)." },
+        "firstPoints": { "type": "number", "description": "Allocated points for 1st place (0 to 10000)." },
+        "secondPoints": { "type": "number", "description": "Allocated points for 2nd place (0 to 10000)." },
+        "thirdPoints": { "type": "number", "description": "Allocated points for 3rd place (0 to 10000)." },
+        "fourthPoints": { "type": "number", "description": "Allocated points for 4th place (0 to 10000)." },
+        "disqualifiedTeams": { "type": "array", "description": "Teams marked as Disqualified (0 points allocated) due to having no participants." },
+        "published": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "category", "firstPlace", "secondPlace", "thirdPlace", "fourthPlace", "published", "createdAt", "updatedAt"]
+    },
+    "EventSchedule": {
+      "title": "EventSchedule",
+      "description": "Scheduled Intramurals game or activity with date, time schedule, and venue (supports simultaneous events across areas).",
+      "type": "object",
+      "properties": {
+        "eventName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Athletics",
+            "Ball Games",
+            "Indoor Games",
+            "Board Games",
+            "Larong Pinoy",
+            "Socio Cultural Activity",
+            "ICT Activity",
+            "Mr. & Miss Intramurals"
+          ]
+        },
+        "date": { "type": "string", "enum": ["2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17", "2026-12-18"] },
+        "timeSchedule": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "venue": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "published": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["eventName", "category", "date", "timeSchedule", "venue", "published", "createdAt", "updatedAt"]
+    },
+    "TeamContribution": {
+      "title": "TeamContribution",
+      "description": "Financial contribution obligation (amount and purpose) configured by a Team Adviser for their team members.",
+      "type": "object",
+      "properties": {
+        "team": { "type": "string", "enum": ["San Juan", "San Marcos", "San Mateo", "San Lukas"] },
+        "purpose": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "amount": { "type": "number", "description": "Contribution amount per team member in PHP (0 to 100000)." },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["team", "purpose", "amount", "createdByUid", "createdByName", "createdAt", "updatedAt"]
+    },
+    "TeamContributionPayment": {
+      "title": "TeamContributionPayment",
+      "description": "Record indicating that a team member has paid a specific TeamContribution obligation.",
+      "type": "object",
+      "properties": {
+        "contributionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "team": { "type": "string", "enum": ["San Juan", "San Marcos", "San Mateo", "San Lukas"] },
+        "rfid": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "markedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "markedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "paidAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["contributionId", "team", "rfid", "studentName", "markedByUid", "markedByName", "paidAt"]
+    },
+    "EventRoster": {
+      "title": "EventRoster",
+      "description": "Assignment of a team member to a specific Intramurals game or event by their Team Adviser.",
+      "type": "object",
+      "properties": {
+        "eventId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "eventName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Athletics",
+            "Ball Games",
+            "Indoor Games",
+            "Board Games",
+            "Larong Pinoy",
+            "Socio Cultural Activity",
+            "ICT Activity",
+            "Mr. & Miss Intramurals"
+          ]
+        },
+        "team": { "type": "string", "enum": ["San Juan", "San Marcos", "San Mateo", "San Lukas"] },
+        "rfid": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "gradeSection": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "assignedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assignedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "assignedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["eventId", "eventName", "category", "team", "rfid", "studentName", "gradeSection", "assignedByUid", "assignedByName", "assignedAt"]
+    },
+    "StudentDirectoryEntry": {
+      "title": "StudentDirectoryEntry",
+      "description": "Non-PII directory index of pre-registered and claimed students used for fast Step 1 search and registration status detection.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "gradeSection": { "type": "string", "minLength": 0, "maxLength": 60 },
+        "claimed": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "gradeSection", "claimed", "updatedAt"]
+    },
+    "EmailRegistryEntry": {
+      "title": "EmailRegistryEntry",
+      "description": "Non-PII SHA-256 email hash existence marker enabling automatic Sign-In to New Student Sign-Up redirection without exposing emails.",
+      "type": "object",
+      "properties": {
+        "registered": { "type": "boolean" },
+        "provider": { "type": "string", "enum": ["password", "google"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["registered", "provider", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "User profiles and RBAC roles." },
+    "/students/{studentId}": { "schema": { "$ref": "#/entities/Student" }, "description": "Pre-registered and claimed student records keyed by Intrams System ID (ISID) or provisional PENDING_* ID." },
+    "/student_directory/{studentId}": { "schema": { "$ref": "#/entities/StudentDirectoryEntry" }, "description": "Non-PII searchable student directory with registration completion status." },
+    "/email_registry/{emailHash}": { "schema": { "$ref": "#/entities/EmailRegistryEntry" }, "description": "Non-PII SHA-256 email hash lookup for unregistered email sign-in detection." },
+    "/attendance_logs/{logId}": { "schema": { "$ref": "#/entities/AttendanceLog" }, "description": "Attendance check-in/out logs." },
+    "/settings/{settingId}": { "schema": { "$ref": "#/entities/EventSettings" }, "description": "Singleton event settings at /settings/event." },
+    "/event_results/{resultId}": { "schema": { "$ref": "#/entities/EventResult" }, "description": "Announced 1st-4th placements per event category." },
+    "/event_schedules/{scheduleId}": { "schema": { "$ref": "#/entities/EventSchedule" }, "description": "Game and event schedules with venues per Intramurals day." },
+    "/team_contributions/{contributionId}": { "schema": { "$ref": "#/entities/TeamContribution" }, "description": "Team financial contribution purposes and amounts set by Team Advisers." },
+    "/team_contribution_payments/{paymentId}": { "schema": { "$ref": "#/entities/TeamContributionPayment" }, "description": "Paid status records per student for each team contribution." },
+    "/event_rosters/{rosterId}": { "schema": { "$ref": "#/entities/EventRoster" }, "description": "Team member assignments per Intramurals game or event." }
+  }
+}
